@@ -3,5 +3,4 @@ __pycache__/
 *.npz
 *.mat
 *.pt
-results*/
 data/
