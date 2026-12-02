@@ -8,7 +8,7 @@ A small, reproducible scientific Python/PyTorch project for adaptive frequency-r
 
 A vector network analyzer (VNA) sends a signal at a chosen frequency and measures transmission. For a two-port device, the transmission magnitude is `|S21|`, where S21 relates the outgoing wave at port 2 to the incident wave at port 1 under the reference-impedance termination conditions. This is an amplitude ratio, not power. A full sweep can require thousands of points. SmartSweep replays existing dense responses as a **virtual instrument**; it does not operate real hardware or claim production time savings.
 
-## Run it
+## Setup and smoke test
 
 Python 3.11–3.13, CPU; no GPU, accounts, or API keys needed. From the repository root:
 
@@ -18,10 +18,10 @@ python -m venv .venv
 # macOS/Linux: source .venv/bin/activate
 python -m pip install -r requirements.txt
 python -m unittest -v
-python sweep.py --demo --epochs 30 --budgets 9 17 33 65 --out results-demo
+python sweep.py --demo --epochs 2 --budgets 9 17 --out results-demo
 ```
 
-The demo generates 600 **synthetic toy** curves with two Gaussian peaks. It is not RF simulation or physical data. The run creates `metrics.csv`, `comparison.png`, `ensemble.pt` (model weights), and `split.npz` (row indices and frequency grid). Add `--epochs 2 --budgets 9 17` for a quick smoke test. Use `python sweep.py --help` for options.
+The optional demo uses synthetic curves solely to check that the pipeline runs without downloading data. It is not evidence of RF performance. Each benchmark writes `metrics.csv`, `comparison.png`, `ensemble.pt` (model weights), and `split.npz` (row indices and frequency grid). Use `python sweep.py --help` for options.
 
 ## Use the public microwave filter dataset
 
@@ -39,11 +39,10 @@ The importer prints the number of curves, frequency range and group counts; veri
 
 `--test-limit 200` is the default for a practical benchmark. Increase it to evaluate more held-out rows. `--holdout "exact folder name"` makes an entire family the test set; get exact names from the importer's printout. The default split is 70/15/15 by row, before random masks; near-duplicate designs across families are not explicitly grouped. Inspect for duplicates before research-grade claims.
 
-**Verification status:** The published schema was checked, and MAT import is tested with local v5/v7.3-style fixtures. The original archive could not be downloaded in the development environment; actual ingestion and RF benchmark results remain unverified. The script raises on unsupported shapes or nonmatching grids rather than silently guessing. If the publisher's layout differs, inspect the provided import example and adjust `mat_solutions` in `data.py`.
-
+**Verification status:** The original dataset was imported successfully on Windows: 21,000 devices, 5,001 frequency points each, covering 1–10 GHz. Training and evaluation completed using the commands above. The benchmark below reports that run. No fabricated-device measurements have been evaluated.
 ### Physical measurements: next validation
 
-[Mubarak et al., Zenodo](https://doi.org/10.5281/zenodo.23042690) (CC BY 4.0) provides measured on-wafer S-parameters from seven laboratories, including Keysight, spanning 10–1,100 GHz across multiple bands. The MAT files use separate frequency lists. They require a separate adapter, not the microstrip importer. Evaluate these independently after matching native grids and accounting for domain shift; do not present the present toy results as validation on that dataset. A live VNA adapter is also outside v1.
+[Mubarak et al., Zenodo](https://doi.org/10.5281/zenodo.23042690) (CC BY 4.0) provides measured on-wafer S-parameters from seven laboratories, including Keysight, spanning 10–1,100 GHz across multiple bands. The MAT files use separate frequency lists. They require a separate adapter, not the microstrip importer. Evaluate these independently after matching native grids and accounting for domain shift; the current simulation benchmark does not validate performance on that dataset. A live VNA adapter is also outside v1.
 
 ## Method
 
@@ -62,23 +61,63 @@ The importer prints the number of curves, frequency range and group counts; veri
 
 Neural-uniform isolates the sampling policy from the reconstruction model. PCA and slope sampling give meaningful non-neural baselines. The risk score is not a calibrated probability or safety guarantee. Rational fitting and Gaussian processes are future comparison baselines, not implemented here.
 
-## Offline demo results
+## Results — public microwave filter dataset
 
-Actual execution on 90 held-out **toy** devices, 30 epochs, three ensemble members, seed 42 (Python 3.13.5, PyTorch 2.10 CPU). These are development results: the architecture was revised after observing the initial demo, so they are not an independent research result. [All metrics](assets/demo-metrics.csv).
+The full published simulation dataset was imported, and three independently initialized PyTorch models were trained with a budget of 20 epochs each (seed 42). The benchmark uses 200 held-out devices containing 457 reference peaks. Every method receives the same measurement budget. These are measured software benchmark results on independently simulated RF responses, **not physical VNA measurements**.
 
-| Method | RMSE, 17 points ↓ | Peak recall, 17 ↑ | RMSE, 65 ↓ | Peak recall, 65 ↑ |
-|---|---:|---:|---:|---:|
-| Uniform | 0.1067 | 16.1% | 0.0168 | 75.0% |
-| Slope | 0.1113 | 14.4% | 0.0102 | 79.4% |
-| PCA | 0.1180 | 33.3% | 0.0337 | 83.3% |
-| Neural-uniform | 0.1049 | 34.4% | 0.0239 | 95.0% |
-| SmartSweep | 0.0894 | 37.2% | 0.0280 | 97.2% |
+| Configuration | Value |
+|---|---:|
+| Dataset size | 21,000 filters × 5,001 frequencies |
+| Training / validation | 14,699 / 3,151 devices |
+| Held-out pool / evaluated subset | 3,150 / 200 devices |
+| Frequency range | 1–10 GHz |
+| Ensemble / epoch budget | 3 models / 20 epochs each |
+| Split | Random by device, seed 42 |
 
-At 17 points SmartSweep had the lowest RMSE. At 65 points, slope interpolation was more accurate and SmartSweep generated more false peaks: its peak precision was 64.8%, versus 79.9% for slope. Peak sample recall (actual measured points near true peaks) was 82.8% for SmartSweep at 65. This trade-off is the reason to benchmark, not hide failures. None of the above establishes real-instrument performance.
+### Reconstruction and resonance detection
 
-![Five reconstructed curves for the same toy device at 65 measurements each.](assets/demo-comparison.png)
+| Measurements | Method | RMSE ↓ | Peak recall ↑ | Peak precision ↑ | Peak sample recall ↑ |
+|---:|---|---:|---:|---:|---:|
+| 17 | Uniform | 0.04793 | 12.47% | 17.01% | 17.29% |
+| 17 | Slope | 0.07348 | 8.53% | 14.94% | 12.69% |
+| 17 | PCA | 0.05947 | 19.47% | 18.50% | 17.29% |
+| 17 | Neural-uniform | 0.04202 | 19.69% | 25.14% | 17.29% |
+| 17 | SmartSweep | 0.04286 | 22.54% | 28.61% | 20.13% |
+| 33 | Uniform | 0.02161 | 32.60% | 36.88% | 35.89% |
+| 33 | Slope | 0.03915 | 15.75% | 20.81% | 20.35% |
+| 33 | PCA | 0.03264 | 36.98% | 36.11% | 35.89% |
+| 33 | Neural-uniform | 0.02034 | 37.20% | 41.67% | 35.89% |
+| 33 | SmartSweep | 0.02154 | 40.48% | 44.79% | 39.61% |
+| 65 | Uniform | 0.00838 | 63.68% | 66.74% | 65.43% |
+| 65 | Slope | 0.01654 | 30.63% | 34.57% | 33.70% |
+| 65 | PCA | 0.02577 | 59.30% | 51.62% | 65.43% |
+| 65 | Neural-uniform | 0.00935 | 66.74% | 69.16% | 65.43% |
+| 65 | SmartSweep | 0.00988 | 68.93% | 70.31% | 68.49% |
 
-The CSV reports RMSE, mean and 95th percentile of per-device maximum absolute error, peak recall, peak precision, and the fraction of true peaks actually sampled nearby. The plot shows one device; do not infer aggregate performance from it. For a meaningful efficiency claim, compare the minimum budgets meeting predeclared error, recall and precision targets on unseen real curves, and measure total instrument wall-clock time.
+At 17 queries (0.34% of the available frequency grid), SmartSweep identifies 103 of 457 peaks versus 57 for uniform interpolation: **80.7% higher relative peak recall** (10.1 percentage points) and 10.6% lower RMSE. Actual sampling near reference peaks improves from 17.29% to 20.13%, a smaller but important improvement. SmartSweep leads all tested methods in peak recall, precision and peak sample recall at each budget.
+
+The results also reveal a trade-off: neural-uniform has lower RMSE than SmartSweep at every budget, and uniform interpolation has the lowest RMSE at 65 queries. At 17 queries SmartSweep still misses most peaks, and at 65 queries its 95th-percentile maximum error is 0.19369, versus 0.15764 for uniform. The results support further investigation, not a claim of production-ready reliability or equivalent accuracy with fewer measurements.
+
+![Five algorithms reconstruct the same held-out simulated filter at 65 measurements per device. Gray is reference, blue is estimate, dots are queried points.](assets/rf-comparison.png)
+
+*One held-out device from the RF benchmark, at 65 queries per method. The image illustrates reconstruction and measurement placement, not aggregate performance. The visible dips are not counted as peaks by the current local-maximum metric.*
+
+[Full benchmark CSV](assets/rf-metrics.csv) includes RMSE, mean and 95th-percentile per-device maximum absolute error, peak recall (matched reference peaks / reference peaks), peak precision (matched predicted peaks / predicted peaks), and peak sample recall (reference peaks with a queried point within the matching radius / reference peaks). At the native grid spacing the radius is 25 indices (45 MHz). The 17-, 33- and 65-query results are not direct measurements of elapsed instrument time.
+
+### Dataset composition
+
+| Topology | Devices |
+|---|---:|
+| H | 3,000 |
+| Rotated Ellipse | 2,000 |
+| Rotated Noisy X | 7,063 |
+| Rotated Slash | 1,900 |
+| Rotated X | 4,500 |
+| Slash | 96 |
+| X | 441 |
+| Y | 2,000 |
+
+The families are imbalanced; random device splitting does not establish generalization to unseen topologies. Next steps are evaluation on the entire held-out pool, per-family and family-holdout results, stronger baselines, and validation against physical measurements. Tune acquisition weights on validation data and reserve fresh test data for subsequent claims.
 
 ## Read the code
 
@@ -107,5 +146,5 @@ No web server, configuration framework, or heavyweight application architecture.
 
   ![Simplified vector network analyzer hardware block diagram (public domain).](https://upload.wikimedia.org/wikipedia/commons/1/15/Vector_network_analyzer.PNG)
 
-- The original explanatory SVG and synthetic benchmark plot in `assets/` are provided for unrestricted reuse under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) to the extent applicable; no third-party imagery is embedded in them. Dataset rights remain with the source authors.
+- The original explanatory SVG in `assets/` are provided for unrestricted reuse under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/) to the extent applicable; no third-party imagery is embedded in them. The RF comparison plot and CSV are derived from the credited CC BY 4.0 dataset; dataset rights remain with the source authors.
 - [PyTorch documentation](https://docs.pytorch.org/docs/stable/index.html) · [NumPy interpolation](https://numpy.org/doc/stable/reference/generated/numpy.interp.html) · [SciPy peak detection](https://docs.scipy.org/doc/scipy/reference/generated/scipy.signal.find_peaks.html).
